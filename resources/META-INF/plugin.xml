@@ -1,0 +1,38 @@
+<idea-plugin>
+  <id>com.stefanie.sprout</id>
+  <name>Sprout — Spring Boot Project Wizard</name>
+  <version>1.3.3</version>
+  <vendor>stefanie</vendor>
+  <idea-version since-build="263" until-build="263.*"/>
+
+  <description><![CDATA[
+	Sprout 在 <b>New Project</b> 向导里提供原生的 <b>Spring Boot</b> 生成器，并在
+	<b>文件 → 新建</b> 与 <b>工具</b> 菜单提供独立对话框：
+	<b>不使用内嵌浏览器</b>，全部是 Swing 控件。
+	<br/>
+	流程：填名称/位置/Boot 版本/Java 版本/构建工具，勾选依赖，
+	点确认后从 start.spring.io 下载 starter.zip 并解压为项目。
+	]]></description>
+
+  <depends>com.intellij.modules.platform</depends>
+  <depends>com.intellij.modules.lang</depends>
+  <depends>com.intellij.java</depends>
+  <depends>org.jetbrains.idea.maven</depends>
+
+  <extensions defaultExtensionNs="com.intellij">
+    <postStartupActivity implementation="com.stefanie.sprout.SproutProjectStartupActivity"/>
+    <moduleBuilder builderClass="com.stefanie.sprout.SpringBootModuleBuilder"
+                   id="SPROUT_SPRING_BOOT_BUILDER"
+                   order="first"/>
+  </extensions>
+
+  <actions>
+    <action id="Sprout.NewProject"
+            class="com.stefanie.sprout.NewProjectAction"
+            text="新建 Spring Boot 项目（Sprout）…"
+            description="用 start.spring.io 生成 Spring Boot 项目（原生表单，不使用内嵌浏览器）">
+      <add-to-group group-id="NewGroup" anchor="last"/>
+      <add-to-group group-id="ToolsMenu" anchor="first"/>
+    </action>
+  </actions>
+</idea-plugin>

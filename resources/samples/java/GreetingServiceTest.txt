@@ -1,0 +1,11 @@
+package @PACKAGE@.service;
+
+import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+public class GreetingServiceTest {
+    @Test
+    public void greetsByName() {
+        assertEquals("Hello, Sprout!", new GreetingService().greet("Sprout"));
+    }
+}

@@ -1,0 +1,12 @@
+package @PACKAGE@.controller
+
+import @PACKAGE@.service.GreetingService
+import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.RequestParam
+import org.springframework.web.bind.annotation.RestController
+
+@RestController
+class GreetingController(private val service: GreetingService) {
+    @GetMapping("/api/hello")
+    fun hello(@RequestParam(name = "name", defaultValue = "World") name: String): String = service.greet(name)
+}
