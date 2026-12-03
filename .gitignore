@@ -41,3 +41,6 @@ desktop.ini
 
 # 内部交接文档（含本机路径与调试记录，不入库）
 /HANDOVER.md
+
+# 发布用 jar 显式入库（供 release 页下载链接直接指向）
+!/artifact/plugin.jar
