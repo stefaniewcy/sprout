@@ -16,17 +16,13 @@ import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
 
 import javax.swing.BorderFactory;
-import javax.swing.Box;
-import javax.swing.BoxLayout;
 import javax.swing.Icon;
 import javax.swing.JButton;
-import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JFileChooser;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
-import javax.swing.JScrollPane;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import java.awt.BorderLayout;
@@ -35,7 +31,6 @@ import java.awt.Font;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
-import java.awt.GridLayout;
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -43,7 +38,6 @@ import java.nio.file.Paths;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -85,6 +79,7 @@ public class SpringBootModuleBuilder extends ModuleBuilder {
     private String description = "";
     private final Set<String> dependencies = new LinkedHashSet<>();
     private boolean dependencyDefaultsApplied;
+    private DependenciesPanel dependencyStep;
 
     // ------------------------------------------------------------ 元数据加载
 
@@ -265,24 +260,29 @@ public class SpringBootModuleBuilder extends ModuleBuilder {
 
     @Override
     public ModuleWizardStep[] createWizardSteps(WizardContext context, ModulesProvider modulesProvider) {
-        // 项目信息和依赖均在首屏的完整面板中，后续步骤不再重复创建表单。
-        return ModuleWizardStep.EMPTY_ARRAY;
+        return new ModuleWizardStep[]{createDependenciesPanel()};
     }
 
     /**
-     * IDEA 263 的 ProjectTypeStep 使用此回调取得首屏面板，并调用该 step 的
-     * validate/updateDataModel。不要将控件拆散挂到另一个向导阶段的 SettingsStep。
+     * Keep the basic form on ProjectTypeStep; the dependency chooser is a native second step.
+     * Each page owns its components and writes to the same builder model.
      */
     @Override
     public ModuleWizardStep getCustomOptionsStep(WizardContext context, Disposable parentDisposable) {
         wizardContext = context;
-        return new SettingsPanel(defaultNameOf(context), defaultLocationOf(context), true);
+        return new SettingsPanel(defaultNameOf(context), defaultLocationOf(context));
     }
 
     @Override
     public ModuleWizardStep modifySettingsStep(SettingsStep settingsStep) {
         // 首屏已提供完整配置，避免后续 settings 页重建控件、覆盖用户输入。
         return null;
+    }
+
+    @Override
+    public List<Class<? extends ModuleWizardStep>> getIgnoredSteps() {
+        // Name/location are already collected on page 1. Do not append a duplicate page 3.
+        return List.of(com.intellij.ide.projectWizard.ProjectSettingsStep.class);
     }
 
     private static String defaultNameOf(WizardContext context) {
@@ -359,18 +359,10 @@ public class SpringBootModuleBuilder extends ModuleBuilder {
         private final JLabel packageLabel = new JLabel();
 
         private int row;
-        /** true = 依赖勾选区直接拼在本面板下方（新版 New Project 只渲染单一面板）。 */
-        private final boolean withDependencies;
-        private DependenciesPanel dependenciesPanel;
-
-        SettingsPanel(String defaultName, String defaultLocation, boolean withDependencies) {
-            this.withDependencies = withDependencies;
+        SettingsPanel(String defaultName, String defaultLocation) {
             buildUi(defaultName, defaultLocation);
             ensureLoading();
             whenMetadataReady(this::fillCombos);
-            if (withDependencies) {
-                appendDependencies();
-            }
         }
 
         private void buildUi(String defaultName, String defaultLocation) {
@@ -390,7 +382,18 @@ public class SpringBootModuleBuilder extends ModuleBuilder {
             addRow("名称:", nameField, null);
             addRow("位置:", locationField, createBrowseButton());
             addHint("项目将在以下位置创建：" + previewPath());
-            addRow("Spring Boot 版本:", bootCombo, null);
+            JButton reload = new JButton("重新加载");
+            reload.addActionListener(event -> {
+                if (loading) return;
+                String chosen = idOf(bootCombo);
+                if (chosen != null && !chosen.isBlank()) setBootVersion(chosen);
+                metadata = null;
+                loadError = null;
+                bootCombo.removeAllItems();
+                bootCombo.addItem(new Initializr.Option("", "正在加载…"));
+                ensureLoading();
+            });
+            addRow("Spring Boot 版本:", bootCombo, reload);
             addRow("Java 版本:", javaCombo, null);
             addRow("构建工具:", typeCombo, null);
             addRow("语言:", languageCombo, null);
@@ -415,94 +418,6 @@ public class SpringBootModuleBuilder extends ModuleBuilder {
         }
 
         private JLabel hintLabel;
-
-        /** 紧凑模式：把依赖勾选直接拼在同一个面板下面，避免依赖第二个扩展点渲染。 */
-        private void appendDependencies() {
-            dependenciesPanel = new DependenciesPanel();
-            GridBagConstraints c = new GridBagConstraints();
-            c.gridy = row++;
-            c.gridx = 0;
-            c.gridwidth = 3;
-            c.weightx = 1;
-            c.weighty = 1;
-            c.fill = GridBagConstraints.BOTH;
-            c.insets = new Insets(12, 0, 0, 0);
-            panel.add(dependenciesPanel.getComponent(), c);
-        }
-
-        /**
-         * 旧版字段注入适配，仅保留兼容代码，不用于 IDEA 263 的首屏。
-         * 控件一旦交出会从 GridBag 面板里移除，所以这里之后不再使用 {@link #panel}。
-         */
-        void attachTo(SettingsStep step) {
-            step.addSettingsField("名称:", nameField);
-
-            JPanel locationRow = new JPanel(new BorderLayout(8, 0));
-            locationRow.add(locationField, BorderLayout.CENTER);
-            locationRow.add(createBrowseButton(), BorderLayout.EAST);
-            step.addSettingsField("位置:", locationRow);
-
-            if (hintLabel != null) {
-                step.addSettingsComponent(hintLabel);
-            }
-
-            step.addSettingsField("Spring Boot 版本:", bootCombo);
-            step.addSettingsField("Java 版本:", javaCombo);
-            step.addSettingsField("构建工具:", typeCombo);
-            step.addSettingsField("语言:", languageCombo);
-            step.addSettingsField("打包:", packagingCombo);
-            step.addSettingsField("Group:", groupField);
-            step.addSettingsField("Artifact:", artifactField);
-            step.addSettingsField("包名:", packageLabel);
-
-            if (dependenciesPanel != null) {
-                JComponent deps = dependenciesPanel.getComponent();
-                deps.setPreferredSize(new Dimension(640, 300));
-                deps.setMinimumSize(new Dimension(400, 160));
-                step.addSettingsComponent(deps);
-            }
-
-            bindLive();
-        }
-
-        /** 控件变更即时写回 builder —— SettingsStep 模式没有 updateDataModel 回调。 */
-        private void bindLive() {
-            javax.swing.event.DocumentListener writeBack = new SimpleDocumentListener(() -> {
-                syncDerived();
-                writeBackNow();
-            });
-            nameField.getDocument().addDocumentListener(writeBack);
-            locationField.getDocument().addDocumentListener(writeBack);
-            groupField.getDocument().addDocumentListener(writeBack);
-            artifactField.getDocument().addDocumentListener(writeBack);
-
-            bootCombo.addActionListener(e -> setBootVersion(idOf(bootCombo)));
-            javaCombo.addActionListener(e -> setJavaVersion(idOf(javaCombo)));
-            typeCombo.addActionListener(e -> setBuildType(idOf(typeCombo)));
-            languageCombo.addActionListener(e -> setLanguage(idOf(languageCombo)));
-            packagingCombo.addActionListener(e -> setPackaging(idOf(packagingCombo)));
-
-            writeBackNow();
-        }
-
-        private void writeBackNow() {
-            String name = nameField.getText().trim();
-            String dir = locationField.getText().trim();
-            if (!name.isEmpty()) {
-                setName(name);
-                if (!dir.isEmpty()) {
-                    setContentEntryPath(dir + File.separator + name);
-                    setModuleFilePath(dir + File.separator + name + File.separator + name + ".iml");
-                }
-            }
-            setGroupId(groupField.getText().trim());
-            setArtifactId(artifactField.getText().trim());
-            setBootVersion(idOf(bootCombo));
-            setJavaVersion(idOf(javaCombo));
-            setBuildType(idOf(typeCombo));
-            setLanguage(idOf(languageCombo));
-            setPackaging(idOf(packagingCombo));
-        }
 
         private String previewPath() {
             return locationField.getText().trim() + File.separator + nameField.getText().trim();
@@ -564,15 +479,16 @@ public class SpringBootModuleBuilder extends ModuleBuilder {
             Initializr.Metadata md = metadata;
             if (md == null) {
                 if (loadError() != null) {
+                    bootCombo.removeAllItems();
                     bootCombo.addItem(new Initializr.Option("", "加载失败：" + loadError()));
                 }
                 return;
             }
-            fill(bootCombo, md.bootVersions, md.defaultBoot);
-            fill(javaCombo, md.javaVersions, md.defaultJava);
-            fill(typeCombo, md.types, md.defaultType);
-            fill(languageCombo, md.languages, md.defaultLanguage);
-            fill(packagingCombo, md.packagings, md.defaultPackaging);
+            fill(bootCombo, md.bootVersions, bootVersion == null ? md.defaultBoot : bootVersion);
+            fill(javaCombo, md.javaVersions, javaVersion == null ? md.defaultJava : javaVersion);
+            fill(typeCombo, md.types, buildType);
+            fill(languageCombo, md.languages, language);
+            fill(packagingCombo, md.packagings, packaging);
         }
 
         private void fill(JComboBox<Initializr.Option> combo, List<Initializr.Option> options, String def) {
@@ -604,6 +520,10 @@ public class SpringBootModuleBuilder extends ModuleBuilder {
             String dir = locationField.getText().trim();
             setContentEntryPath(dir + File.separator + name);
             setModuleFilePath(dir + File.separator + name + File.separator + name + ".iml");
+            if (wizardContext != null) {
+                wizardContext.setProjectName(name);
+                wizardContext.setProjectFileDirectory(getContentEntryPath());
+            }
 
             setBootVersion(idOf(bootCombo));
             setJavaVersion(idOf(javaCombo));
@@ -612,13 +532,13 @@ public class SpringBootModuleBuilder extends ModuleBuilder {
             setPackaging(idOf(packagingCombo));
             setGroupId(groupField.getText().trim());
             setArtifactId(artifactField.getText().trim());
-            if (dependenciesPanel != null) {
-                dependenciesPanel.updateDataModel();
-            }
         }
 
         @Override
-        public boolean validate() {
+        public boolean validate() throws ConfigurationException {
+            if (metadata == null || idOf(bootCombo) == null || idOf(bootCombo).isBlank()) {
+                throw new ConfigurationException(loadError == null ? "正在加载版本数据，请稍候再点击下一步。" : "版本数据加载失败，请重新进入或重试：" + loadError);
+            }
             String name = nameField.getText().trim();
             if (name.isEmpty()) {
                 return false;
@@ -651,139 +571,48 @@ public class SpringBootModuleBuilder extends ModuleBuilder {
     // ------------------------------------------------------------ 第二步：依赖
 
     final class DependenciesPanel extends ModuleWizardStep {
-
-        private final JPanel root = new JPanel(new BorderLayout(0, 8));
-        private final JPanel availablePanel = new JPanel();
-        private final JPanel selectedPanel = new JPanel();
-        private final JLabel availableTitle = new JLabel("未选依赖");
-        private final JLabel selectedTitle = new JLabel("已选依赖");
-        private final JTextField searchField = new JTextField();
-        private final JLabel status = new JLabel("正在加载依赖列表…");
+        private final DependencyPicker picker = new DependencyPicker(dependencies, () -> {
+            if (!loading) {
+                metadata = null;
+                loadError = null;
+                ensureLoading();
+            }
+        });
 
         DependenciesPanel() {
-            root.setBorder(BorderFactory.createEmptyBorder(8, 0, 8, 0));
-            JPanel top = new JPanel(new BorderLayout(8, 0));
-            top.add(new JLabel("搜索未选依赖:"), BorderLayout.WEST);
-            top.add(searchField, BorderLayout.CENTER);
-            root.add(top, BorderLayout.NORTH);
-
-            JPanel columns = new JPanel(new GridLayout(1, 2, 12, 0));
-            columns.add(column(availableTitle, availablePanel));
-            columns.add(column(selectedTitle, selectedPanel));
-            root.add(columns, BorderLayout.CENTER);
-            JPanel footer = new JPanel(new GridLayout(0, 1, 0, 4));
-            footer.add(status);
-            footer.add(new JLabel("默认选中 Spring Web；选中时生成 Controller、Service 示例及测试。"));
-            root.add(footer, BorderLayout.SOUTH);
-
-            searchField.getDocument().addDocumentListener(new SimpleDocumentListener(() -> rebuild(searchField.getText())));
-            ensureLoading();
-            whenMetadataReady(this::rebuild);
+            whenMetadataReady(this::updateStep);
         }
 
-        private JPanel column(JLabel title, JPanel items) {
-            JPanel column = new JPanel(new BorderLayout(0, 6));
-            title.setFont(title.getFont().deriveFont(Font.BOLD));
-            column.add(title, BorderLayout.NORTH);
-            items.setLayout(new BoxLayout(items, BoxLayout.Y_AXIS));
-            items.setBorder(BorderFactory.createEmptyBorder(0, 6, 6, 6));
-            JScrollPane scroll = new JScrollPane(items);
-            scroll.setPreferredSize(new Dimension(260, 320));
-            scroll.getVerticalScrollBar().setUnitIncrement(16);
-            column.add(scroll, BorderLayout.CENTER);
-            return column;
-        }
+        @Override public JComponent getComponent() { return picker; }
 
-        private void rebuild() {
-            rebuild(searchField.getText());
-        }
-
-        private void rebuild(String filter) {
+        @Override public void updateStep() {
+            // A failed load also notifies this listener. Only a user retry may start it again.
+            if (metadata == null && loadError == null) ensureLoading();
             Initializr.Metadata md = metadata;
-            if (md == null) {
-                status.setText(loadError() == null ? "正在加载依赖列表…" : "加载失败：" + loadError());
-                return;
-            }
-            String f = filter == null ? "" : filter.trim().toLowerCase(Locale.ROOT);
-            availablePanel.removeAll();
-            selectedPanel.removeAll();
-            int shown = 0;
-            int selectedCount = 0;
-            for (Initializr.Group g : md.groups) {
-                boolean groupMatches = f.isEmpty() || g.name.toLowerCase(Locale.ROOT).contains(f);
-                boolean availableHeader = false;
-                boolean selectedHeader = false;
-                for (Initializr.Option item : g.items) {
-                    boolean selected = isDependencySelected(item.id);
-                    boolean match = groupMatches
-                            || item.name.toLowerCase(Locale.ROOT).contains(f)
-                            || item.id.toLowerCase(Locale.ROOT).contains(f);
-                    if (!selected && !match) continue;
-                    JPanel destination = selected ? selectedPanel : availablePanel;
-                    if (selected ? !selectedHeader : !availableHeader) {
-                        JLabel h = new JLabel(g.name);
-                        h.setFont(h.getFont().deriveFont(Font.BOLD));
-                        h.setBorder(BorderFactory.createEmptyBorder(8, 0, 4, 0));
-                        destination.add(h);
-                        if (selected) selectedHeader = true;
-                        else availableHeader = true;
-                    }
-                    JCheckBox box = new JCheckBox(item.name, selected);
-                    box.setToolTipText(item.id);
-                    box.addActionListener(e -> {
-                        toggleDependency(item.id, box.isSelected());
-                        rebuild();
-                    });
-                    destination.add(box);
-                    if (selected) selectedCount++;
-                    else shown++;
-                }
-            }
-            if (shown == 0) {
-                availablePanel.add(new JLabel(f.isEmpty() ? "没有未选依赖" : "没有匹配的未选依赖"));
-            }
-            if (selectedCount == 0) selectedPanel.add(new JLabel("尚未选择依赖，勾选左侧即可添加"));
-            availableTitle.setText("未选依赖（当前显示 " + shown + " 项）");
-            selectedTitle.setText("已选依赖（" + selectedCount + " 项）");
-            availablePanel.add(Box.createVerticalGlue());
-            selectedPanel.add(Box.createVerticalGlue());
-            status.setText("已选 " + selectedDependencies().size() + " 项 / 可选项 " + countItems(md) + " 项");
-            root.revalidate();
-            root.repaint();
+            if (md == null) picker.showLoadError(loadError);
+            else picker.setMetadata(md, bootVersion, "Boot " + bootVersion + " · Java " + javaVersion + " · " + buildType);
         }
 
-        private int countItems(Initializr.Metadata md) {
-            int n = 0;
-            for (Initializr.Group g : md.groups) {
-                n += g.items.size();
-            }
-            return n;
-        }
+        @Override public void updateDataModel() { /* Shared set is updated by the picker. */ }
 
-        @Override
-        public JComponent getComponent() {
-            return root;
-        }
-
-        @Override
-        public void updateDataModel() {
-            // Selection is written through on click; filtered-out items retain their state.
-        }
-
-        @Override
-        public boolean isStepVisible() {
+        @Override public boolean validate() throws ConfigurationException {
+            String error = picker.validationError();
+            if (error != null) throw new ConfigurationException(error);
             return true;
         }
+
+        @Override public boolean isStepVisible() { return true; }
     }
 
     // ------------------------------------------------------------ 供独立对话框复用
 
     SettingsPanel createSettingsPanel(String defaultName, String defaultLocation) {
-        return new SettingsPanel(defaultName, defaultLocation, false);
+        return new SettingsPanel(defaultName, defaultLocation);
     }
 
     DependenciesPanel createDependenciesPanel() {
-        return new DependenciesPanel();
+        if (dependencyStep == null) dependencyStep = new DependenciesPanel();
+        return dependencyStep;
     }
 
     /** 直接生成到目标目录，不经过 IDEA 的向导流程。 */

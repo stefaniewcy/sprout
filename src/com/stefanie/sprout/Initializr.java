@@ -37,10 +37,20 @@ final class Initializr {
     static final class Option {
         final String id;
         final String name;
+        final String description;
+        final String versionRange;
+        final List<DocLink> links;
 
         Option(String id, String name) {
+            this(id, name, "", "", List.of());
+        }
+
+        Option(String id, String name, String description, String versionRange, List<DocLink> links) {
             this.id = id;
             this.name = name == null || name.isEmpty() ? id : name;
+            this.description = description == null ? "" : description;
+            this.versionRange = versionRange == null ? "" : versionRange;
+            this.links = List.copyOf(links);
         }
 
         @Override
@@ -48,6 +58,8 @@ final class Initializr {
             return name;
         }
     }
+
+    record DocLink(String title, String href) {}
 
     /** 依赖分组。 */
     static final class Group {
@@ -143,7 +155,19 @@ final class Initializr {
                             Map<String, Object> im = (Map<String, Object>) it;
                             String id = str(im.get("id"));
                             if (id != null && !id.isEmpty()) {
-                                group.items.add(new Option(id, str(im.get("name"))));
+                                List<DocLink> links = new ArrayList<>();
+                                if (im.get("_links") instanceof Map<?, ?> linkMap) {
+                                    for (Map.Entry<?, ?> link : linkMap.entrySet()) {
+                                        List<?> entries = link.getValue() instanceof List<?> list ? list : List.of(link.getValue());
+                                        for (Object value : entries) {
+                                            if (value instanceof Map<?, ?> info && info.get("href") instanceof String href) {
+                                                String title = info.get("title") instanceof String text ? text : link.getKey().toString();
+                                                links.add(new DocLink(title, href));
+                                            }
+                                        }
+                                    }
+                                }
+                                group.items.add(new Option(id, str(im.get("name")), str(im.get("description")), str(im.get("versionRange")), links));
                             }
                         }
                     }
@@ -153,7 +177,6 @@ final class Initializr {
                 }
             }
         }
-        md.groups.sort(Comparator.comparing(g -> g.name == null ? "" : g.name));
         return md;
     }
 

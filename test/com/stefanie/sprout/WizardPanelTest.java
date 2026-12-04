@@ -15,7 +15,8 @@ import java.nio.file.Paths;
 /** Uses the installed IDEA API without opening the IDE or accessing the network. */
 public final class WizardPanelTest {
     private static final class OfflineBuilder extends SpringBootModuleBuilder {
-        @Override void ensureLoading() { /* Deterministic: do not fetch Initializr metadata. */ }
+        int loads;
+        @Override void ensureLoading() { loads++; /* Do not fetch Initializr metadata. */ }
     }
     public static void main(String[] args) throws Exception {
         SwingUtilities.invokeAndWait(() -> {
@@ -26,11 +27,26 @@ public final class WizardPanelTest {
                 check(step != null, "New Project first page must receive a custom options step");
                 JComponent component = step.getComponent();
                 check(component != null, "custom step must return its complete Swing panel");
-                check(count(component, JTextField.class) >= 5, "name/location/group/artifact/search fields must be attached");
+                check(count(component, JTextField.class) == 4, "page 1 must contain basic fields only");
                 check(count(component, JComboBox.class) == 5, "Boot/Java/build/language/packaging selectors must be attached");
-                check(count(component, JScrollPane.class) >= 1, "dependency chooser must be attached to the first page");
+                check(count(component, JScrollPane.class) == 0, "dependency chooser must not be attached to the first page");
                 check(component.getPreferredSize().height > 100, "panel must have a non-collapsed preferred height");
-                check(builder.createWizardSteps(null, null).length == 0, "additional wizard steps must not repeat the first-page form");
+                ModuleWizardStep[] following = builder.createWizardSteps(null, null);
+                check(following.length == 1, "dependencies must be a separate second page");
+                check(following[0] == builder.createWizardSteps(null, null)[0], "revisiting must reuse selection state");
+                check(builder.getIgnoredSteps().contains(com.intellij.ide.projectWizard.ProjectSettingsStep.class), "skip duplicate generic third settings page");
+                com.intellij.ide.util.newProjectWizard.StepSequence sequence = new com.intellij.ide.util.newProjectWizard.StepSequence(step);
+                sequence.addSpecificStep(builder.getBuilderId(), following[0]);
+                sequence.setType(builder.getBuilderId());
+                check(sequence.getSelectedSteps().size() == 2, "IDE StepSequence must expose exactly two selected pages");
+                check(sequence.getNextStep(step) == following[0], "native Next must navigate to dependency page");
+                check(sequence.getPreviousStep(following[0]) == step, "native Previous must navigate back to basic page");
+                Field loadError = SpringBootModuleBuilder.class.getDeclaredField("loadError");
+                loadError.setAccessible(true);
+                loadError.set(builder, "network unavailable");
+                int loads = builder.loads;
+                following[0].updateStep();
+                check(builder.loads == loads, "failed metadata callback must not start an endless retry loop");
                 check(builder.modifySettingsStep(null) == null, "later settings page must not rebuild or reparent the form");
                 field(step, "nameField").setText("wizard-panel-test");
                 field(step, "locationField").setText(System.getProperty("java.io.tmpdir"));
@@ -42,7 +58,7 @@ public final class WizardPanelTest {
                 check(!field(step, "locationField").getText().isEmpty(), "original fields must remain in the same panel");
                 SpringBootModuleBuilder.SettingsPanel dialogForm = builder.createSettingsPanel("dialog-project", System.getProperty("java.io.tmpdir"));
                 check(count(dialogForm.getComponent(), JComboBox.class) == 5, "standalone dialog form must still work");
-                System.out.println("PASS: first-page custom step, complete non-collapsed form, dependency panel, no duplicate steps, model writeback, standalone dialog form");
+                System.out.println("PASS: separate basic/dependency pages, native StepSequence Next/Previous, no duplicate settings page, model writeback, shared selection");
             } catch (Exception e) {
                 throw new RuntimeException(e);
             }

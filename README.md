@@ -2,13 +2,16 @@
 
 面向 IntelliJ IDEA 社区版/免费模式的 Spring Boot 项目生成插件。使用原生 Swing 表单调用 `start.spring.io`，无需内嵌浏览器，也不依赖付费 Spring 插件。
 
-当前版本：**1.3.3**。插件 ID：`com.stefanie.sprout`。
+当前版本：**1.4.0**。插件 ID：`com.stefanie.sprout`。
 
 ## 功能
 
 - 新建项目向导中的 **Sprout · Spring Boot**，以及 Tools、File → New 菜单中的独立生成对话框。
 - 选择 Spring Boot / Java 版本、Maven / Gradle、Java / Kotlin / Groovy、Jar / War，填写项目名称、位置、Group 和 Artifact。
-- **依赖双列展示**：左侧为未选依赖，右侧为已选依赖；勾选和取消立即移动。搜索只过滤左侧，右侧已选项始终可见。
+- **两页流程**：第一页填写基本信息，下一步进入完整依赖选择页，可返回修改而不丢失选择。
+- **分类依赖选择**：左侧是按官方顺序排列的可折叠分类，右侧上方显示当前依赖介绍，下方汇总已选项；分隔条可拖动，暂不加图标。
+- **搜索与介绍**：支持名称、ID、分类和介绍搜索；点击名称/上下键查看介绍，勾选框/空格改变选择。搜索不会隐藏右侧已选项。
+- **版本校验**：显示官方兼容范围与文档链接。切换 Boot 版本后保留已选项，不兼容项明确标记并阻止生成。
 - **默认选中 Spring Web**，用户取消后不会再次自动勾选。基础启动和测试依赖由 Initializr 按选项生成，不额外默认添加数据库、安全或 Lombok 依赖。
 - 选中 Spring Web 时，生成最小 Controller、Service、对应测试和 `SPROUT-EXAMPLE.md`，支持三种语言。
 - 使用 Initializr **v2.3 元数据协议**，避免现代 Boot 版本被转换为旧式 `.RELEASE` 标识。
@@ -43,11 +46,15 @@ Spring Boot、Java 和依赖列表来自服务端，支持范围以当前下拉�
 
 通过任一入口进入：
 
-- File → New → Project… → **Sprout · Spring Boot**：项目信息与依赖选择位于首屏。
+- File → New → Project… → **Sprout · Spring Boot**：基本信息 → 下一步 → 分类依赖选择。
 - Tools → **新建 Spring Boot 项目（Sprout）…**：先填写项目信息，再进入依赖选择页。
 - File → New → **新建 Spring Boot 项目（Sprout）…**：与 Tools 入口相同。
 
 填写名称和项目父目录，选择版本与构建工具；包名由 Group 和 Artifact 推导。选择依赖后生成，插件下载 `starter.zip`、解压到目标目录，并在选中 Spring Web 时补充示例文件。
+
+依赖页默认展开 Web，其他分类可以独立展开/折叠。左侧保留已选依赖的勾选状态，右侧可以逐项移除或清空。搜索时自动展开命中分类，清空搜索后恢复先前折叠状态。官方介绍目前以英文为主，长介绍和已选项分别滚动；参考文档在系统浏览器中打开。
+
+第一页和依赖页都提供加载失败后的重试入口。若返回第一页改动 Boot 版本，依赖页会重新检查版本范围，要求移除不兼容项或切回兼容版本。
 
 生成项目会先标记源码与资源目录。插件在 `.sprout-project.properties` 中记录选中的 Java 版本；项目打开后选择兼容的已注册 JDK，没有合适的已注册 JDK 时尝试使用版本足够的 IDE 运行时，并自动把 `pom.xml` 注册为 Maven 工程。Maven 导入器也使用选定的 JDK。等待依赖同步完成后，运行生成的 `*Application` 主类。旧版项目通过 `SPROUT-EXAMPLE.md` 识别；Gradle 项目仍需完成 Gradle 导入；额外选中数据库、安全等依赖后，需要补充对应配置。
 
@@ -95,6 +102,8 @@ src/com/stefanie/sprout/
 ├── NewProjectDialog.java         # 独立对话框
 ├── NewProjectAction.java         # 菜单入口
 ├── Initializr.java               # 元数据、ZIP 下载与解压
+├── DependencyPicker.java         # 分类树、介绍、已选列表、搜索与折叠状态
+├── DependencyCompatibility.java  # 官方版本范围校验
 ├── SampleProjectWriter.java      # 按语言写入示例，拒绝覆盖同名示例文件
 ├── GeneratedProjectSupport.java  # 源码/资源根目录类型和 JDK 版本判断
 ├── SproutProjectStartupActivity.java # 项目打开后的 JDK 配置、Maven 注册
@@ -105,7 +114,7 @@ resources/
 └── samples/{java,kotlin}/         # Groovy 复用兼容的 Java 语法模板
 test/com/stefanie/sprout/
 ├── WizardPanelTest.java          # 首屏表单与参数回写
-├── DependencySelectionTest.java  # 默认 Web、双列移动、搜索与取消选择
+├── DependencySelectionTest.java  # 分类、介绍、搜索隔离、折叠恢复、版本校验与界面渲染
 ├── SampleProjectTest.java        # 三种语言模板、路径校验与覆盖保护
 ├── InitializrProtocolTest.java   # 本地 HTTP 服务验证元数据协议
 ├── GeneratedProjectSupportTest.java # 根目录标记与 JDK 版本策略
@@ -170,11 +179,19 @@ if ($LASTEXITCODE -ne 0) { throw 'Plugin build failed' }
 
 ### 首屏空白问题说明
 
-1.2.1 起，`getCustomOptionsStep(WizardContext, Disposable)` 返回包含依赖区的完整 `SettingsPanel`，`createWizardSteps()` 返回空数组，`modifySettingsStep()` 返回 `null`，避免控件在多个阶段重复创建或转移。
+1.2.1 起使用 `getCustomOptionsStep(WizardContext, Disposable)` 修复首屏渲染。1.4.0 将首屏改为基本信息，通过 `createWizardSteps()` 提供独立依赖页，并用 `getIgnoredSteps()` 跳过重复的通用设置页。每页独立持有控件，共用 builder 的选择状态。
 
 原因是本机 build 263 的 `ProjectTypeStep` 通过 `showCustomOptions()` 获取首屏，而部分 `SettingsStep` 组件注入方法是空实现。后续适配其他 IDE 版本时，应检查实际调用链，不能仅放宽版本声明。
 
 ## 更新日志
+
+### 1.4.0
+
+- 原生 New Project 与 Tools 入口均采用基本信息、依赖选择两页流程，Tools 单独提供上一步与取消按钮。
+- 左侧依赖按官方分类折叠展示；右侧上方介绍及文档、下方已选依赖，支持拖动分隔条。
+- 保留官方分类顺序，解析介绍、文档链接和版本范围；搜索支持介绍并保留已选项、恢复分类折叠状态。
+- 焦点与勾选分离，支持上下键浏览、空格选择；切换版本后标记不兼容依赖，校验通过才能生成。
+- 新增原生步骤序列和依赖界面回归检查；暂不提供图标。
 
 ### 1.3.3
 

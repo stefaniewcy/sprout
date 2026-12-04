@@ -8,6 +8,10 @@ import com.intellij.openapi.ui.Messages;
 
 import javax.swing.JComponent;
 import javax.swing.JPanel;
+import javax.swing.Action;
+import javax.swing.AbstractAction;
+import java.awt.event.ActionEvent;
+import com.intellij.openapi.options.ConfigurationException;
 import java.awt.CardLayout;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -25,6 +29,13 @@ public class NewProjectDialog extends DialogWrapper {
     private final CardLayout cards = new CardLayout();
     private final JPanel root = new JPanel(cards);
     private int step;
+    private final Action previous = new AbstractAction("上一步") {
+        @Override public void actionPerformed(ActionEvent event) {
+            step = 0;
+            cards.show(root, "info");
+            updateButtons();
+        }
+    };
 
     public NewProjectDialog() {
         super(true);
@@ -34,8 +45,10 @@ public class NewProjectDialog extends DialogWrapper {
         depsStep = builder.createDependenciesPanel();
         root.add(infoStep.getComponent(), "info");
         root.add(depsStep.getComponent(), "deps");
+        root.setPreferredSize(new java.awt.Dimension(1000, 620));
 
         init();
+        setResizable(true);
         updateButtons();
     }
 
@@ -47,17 +60,29 @@ public class NewProjectDialog extends DialogWrapper {
     @Override
     protected void doOKAction() {
         if (step == 0) {
+            try {
             if (!infoStep.validate()) {
                 Messages.showWarningDialog("请填写名称，并确保目标目录不存在或为空。", "无法继续");
                 return;
             }
+            } catch (ConfigurationException error) {
+                Messages.showWarningDialog(error.getMessage(), "无法继续");
+                return;
+            }
             infoStep.updateDataModel();
+            depsStep.updateStep();
             step = 1;
             cards.show(root, "deps");
             updateButtons();
             return;
         }
 
+        try {
+            if (!depsStep.validate()) return;
+        } catch (ConfigurationException error) {
+            Messages.showWarningDialog(error.getMessage(), "无法生成");
+            return;
+        }
         depsStep.updateDataModel();
         final Path target = Paths.get(builder.getContentEntryPath());
         try {
@@ -80,23 +105,19 @@ public class NewProjectDialog extends DialogWrapper {
     }
 
     @Override
-    public void doCancelAction() {
-        if (step > 0) {
-            step = 0;
-            cards.show(root, "info");
-            updateButtons();
-            return;
-        }
-        super.doCancelAction();
-    }
+    protected Action[] createActions() { return new Action[]{previous, getOKAction(), getCancelAction()}; }
+
+    @Override protected String getDimensionServiceKey() { return "Sprout.TwoPageProjectWizard"; }
 
     private void updateButtons() {
         if (step == 0) {
+            previous.setEnabled(false);
             setOKButtonText("下一步");
             setCancelButtonText("取消");
         } else {
+            previous.setEnabled(true);
             setOKButtonText("生成");
-            setCancelButtonText("上一步");
+            setCancelButtonText("取消");
         }
     }
 }

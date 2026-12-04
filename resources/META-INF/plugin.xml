@@ -1,7 +1,7 @@
 <idea-plugin>
   <id>com.stefanie.sprout</id>
   <name>Sprout — Spring Boot Project Wizard</name>
-  <version>1.3.3</version>
+  <version>1.4.0</version>
   <vendor>stefanie</vendor>
   <idea-version since-build="263" until-build="263.*"/>
 
